@@ -192,8 +192,16 @@ def connectAvatar() -> Response:
                 'Password': ice_server_password
             }
         local_sdp = request.data.decode('utf-8')
-        avatar_character = request.headers.get('AvatarCharacter')
-        avatar_style = request.headers.get('AvatarStyle')
+        
+        # Debug: Print all headers
+        print("Request headers:")
+        for header, value in request.headers.items():
+            print(f"  {header}: {value}")
+        
+        avatar_character = request.headers.get('AvatarCharacter') or 'lisa'
+        avatar_style = request.headers.get('AvatarStyle') or 'casual-sitting'
+        # Debug: Print avatar configuration values
+        print(f"Avatar config - Character: {avatar_character}, Style: {avatar_style}")
         background_color = '#FFFFFFFF' if request.headers.get('BackgroundColor') is None else request.headers.get('BackgroundColor')
         background_image_url = request.headers.get('BackgroundImageUrl')
         is_custom_avatar = request.headers.get('IsCustomAvatar')
@@ -226,7 +234,11 @@ def connectAvatar() -> Response:
                                 'y': 1080
                             }
                         },
-                        'bitrate': 1000000
+                        'bitrate': 1000000,
+                        # Optimize for low latency
+                        'frameRate': 30,
+                        'keyframeInterval': 30,
+                        'latencyMode': 'ultraLowLatency'
                     },
                     'talkingAvatar': {
                         'customized': is_custom_avatar.lower() == 'true',
@@ -242,6 +254,9 @@ def connectAvatar() -> Response:
                 }
             }
         }
+        
+        # Debug: Print the final avatar config
+        print(f"Final avatar config: {json.dumps(avatar_config, indent=2)}")
 
         connection = speechsdk.Connection.from_speech_synthesizer(speech_synthesizer)
         connection.connected.connect(lambda evt: print('TTS Avatar service connected.'))
@@ -274,7 +289,10 @@ def connectAvatar() -> Response:
         return Response(remoteSdp, status=200)
 
     except Exception as e:
-        return Response(f"Result ID: {speech_sythesis_result.result_id}. Error message: {e}", status=400)
+        error_msg = f"Error message: {e}"
+        if 'speech_sythesis_result' in locals():
+            error_msg = f"Result ID: {speech_sythesis_result.result_id}. {error_msg}"
+        return Response(error_msg, status=400)
 
 
 # The API route to connect the STT service
@@ -832,3 +850,9 @@ speechTokenRefereshThread.start()
 iceTokenRefreshThread = threading.Thread(target=refreshIceToken)
 iceTokenRefreshThread.daemon = True
 iceTokenRefreshThread.start()
+
+# Wait for initial ICE token to be available
+print("Waiting for initial ICE token...")
+while not ice_token:
+    time.sleep(1)
+print("ICE token initialized successfully!")

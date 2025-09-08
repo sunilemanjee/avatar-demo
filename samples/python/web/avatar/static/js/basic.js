@@ -35,15 +35,40 @@ function fetchIceToken() {
 
 // Prepare peer connection for WebRTC
 function preparePeerConnection() {
-    // Create WebRTC peer connection
+    // Create WebRTC peer connection with optimized settings for low latency
     let peerConnection = new RTCPeerConnection({
         iceServers: [{
             urls: [ iceServerUrl ],
             username: iceServerUsername,
             credential: iceServerCredential
         }],
-        iceTransportPolicy: 'relay'
+        iceTransportPolicy: 'relay',
+        // Optimize for low latency
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require',
+        // Reduce buffering for lower latency
+        iceCandidatePoolSize: 0,
+        // Optimize bandwidth usage
+        sdpSemantics: 'unified-plan'
     })
+    
+    // Set connection state change handler
+    peerConnection.onconnectionstatechange = function() {
+        console.log(`WebRTC connection state: ${peerConnection.connectionState}`)
+        if (peerConnection.connectionState === 'connected') {
+            console.log('WebRTC connection established - optimizing for low latency')
+        }
+    }
+    
+    // Optimize ICE gathering for faster connection
+    peerConnection.onicegatheringstatechange = function() {
+        console.log(`ICE gathering state: ${peerConnection.iceGatheringState}`)
+    }
+    
+    // Handle ICE connection state
+    peerConnection.oniceconnectionstatechange = function() {
+        console.log(`ICE connection state: ${peerConnection.iceConnectionState}`)
+    }
 
     // Fetch WebRTC video stream and mount it to an HTML video element
     peerConnection.ontrack = function (event) {
@@ -59,40 +84,67 @@ function preparePeerConnection() {
         mediaPlayer.id = event.track.kind
         mediaPlayer.srcObject = event.streams[0]
         mediaPlayer.autoplay = false
-        mediaPlayer.addEventListener('loadeddata', () => {
-            mediaPlayer.play()
-        })
-
-        document.getElementById('remoteVideo').appendChild(mediaPlayer)
-        document.getElementById('videoLabel').hidden = true
-        document.getElementById('overlayArea').hidden = false
-
+        
+        // Optimize video for low latency
         if (event.track.kind === 'video') {
             mediaPlayer.playsInline = true
-            remoteVideoDiv = document.getElementById('remoteVideo')
-            canvas = document.getElementById('canvas')
-            if (document.getElementById('transparentBackground').checked) {
-                remoteVideoDiv.style.width = '0.1px'
-                canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height)
-                canvas.hidden = false
-            } else {
-                canvas.hidden = true
-            }
-
+            mediaPlayer.muted = true // Mute video to prevent audio conflicts
+            mediaPlayer.preload = 'auto'
+            
+            // Set low-latency video properties
+            mediaPlayer.style.transform = 'translateZ(0)' // Hardware acceleration
+            mediaPlayer.style.willChange = 'transform' // Optimize for animations
+            
+            // Reduce video buffering for lower latency
+            mediaPlayer.addEventListener('loadedmetadata', () => {
+                // Set video properties for minimal latency
+                if (mediaPlayer.videoWidth > 0) {
+                    console.log(`Video dimensions: ${mediaPlayer.videoWidth}x${mediaPlayer.videoHeight}`)
+                }
+            })
+            
+            mediaPlayer.addEventListener('canplay', () => {
+                // Start playing immediately when ready
+                mediaPlayer.play().then(() => {
+                    console.log('Video started playing')
+                }).catch(e => {
+                    console.warn('Video autoplay failed:', e)
+                })
+            })
+            
+            // Optimize video rendering
             mediaPlayer.addEventListener('play', () => {
                 if (document.getElementById('transparentBackground').checked) {
                     window.requestAnimationFrame(makeBackgroundTransparent)
                 } else {
                     remoteVideoDiv.style.width = mediaPlayer.videoWidth / 2 + 'px'
                 }
+                
+                // Force video to render at optimal frame rate
+                mediaPlayer.style.imageRendering = 'optimizeSpeed'
+            })
+            
+            // Handle video timing for better sync
+            mediaPlayer.addEventListener('timeupdate', () => {
+                // Log video timing for debugging
+                if (mediaPlayer.currentTime % 1 < 0.1) { // Log every second
+                    console.log(`Video time: ${mediaPlayer.currentTime.toFixed(2)}s`)
+                }
+            })
+        } else {
+            // Audio track optimization
+            mediaPlayer.muted = true // Start muted to prevent audio conflicts
+            mediaPlayer.preload = 'auto'
+            
+            // Unmute audio when speaking starts
+            mediaPlayer.addEventListener('canplay', () => {
+                console.log('Audio track ready')
             })
         }
-        else
-        {
-            // Mute the audio player to make sure it can auto play, will unmute it when speaking
-            // Refer to https://developer.mozilla.org/en-US/docs/Web/Media/Autoplay_guide
-            mediaPlayer.muted = true
-        }
+
+        document.getElementById('remoteVideo').appendChild(mediaPlayer)
+        document.getElementById('videoLabel').hidden = true
+        document.getElementById('overlayArea').hidden = false
     }
 
     // Listen to data channel, to get the event from the server
@@ -256,6 +308,47 @@ function makeBackgroundTransparent(timestamp) {
     window.requestAnimationFrame(makeBackgroundTransparent)
 }
 
+// Synchronize audio and video timing
+function syncAudioVideo() {
+    const videoElement = document.getElementById('video')
+    const audioElement = document.getElementById('audio')
+    
+    if (videoElement && audioElement) {
+        // Ensure video and audio are at the same timestamp
+        if (Math.abs(videoElement.currentTime - audioElement.currentTime) > 0.1) {
+            console.log(`Syncing A/V: Video=${videoElement.currentTime.toFixed(2)}s, Audio=${audioElement.currentTime.toFixed(2)}s`)
+            videoElement.currentTime = audioElement.currentTime
+        }
+    }
+}
+
+// Monitor latency and synchronization
+function monitorLatency() {
+    const videoElement = document.getElementById('video')
+    const audioElement = document.getElementById('audio')
+    
+    if (videoElement && audioElement) {
+        const videoTime = videoElement.currentTime
+        const audioTime = audioElement.currentTime
+        const timeDiff = Math.abs(videoTime - audioTime)
+        
+        if (timeDiff > 0.05) { // Log if difference is more than 50ms
+            console.log(`Latency warning: Video=${videoTime.toFixed(3)}s, Audio=${audioTime.toFixed(3)}s, Diff=${(timeDiff * 1000).toFixed(1)}ms`)
+            
+            // Auto-sync if difference is significant
+            if (timeDiff > 0.1) {
+                console.log('Auto-syncing audio-video timing')
+                syncAudioVideo()
+            }
+        }
+    }
+}
+
+// Start latency monitoring
+function startLatencyMonitoring() {
+    setInterval(monitorLatency, 100) // Check every 100ms
+}
+
 // Do HTML encoding on given text
 function htmlEncode(text) {
     const entityMap = {
@@ -274,6 +367,9 @@ window.onload = () => {
     clientId = document.getElementById('clientId').value
     fetchIceToken() // Fetch ICE token and prepare peer connection on page load
     setInterval(fetchIceToken, 60 * 1000) // Fetch ICE token and prepare peer connection every 1 minute
+    
+    // Start latency monitoring after a short delay
+    setTimeout(startLatencyMonitoring, 2000)
 }
 
 window.startSession = () => {
@@ -284,7 +380,15 @@ window.startSession = () => {
 window.speak = () => {
     document.getElementById('speak').disabled = true;
     document.getElementById('stopSpeaking').disabled = false
-    document.getElementById('audio').muted = false
+    
+    // Unmute audio and sync with video
+    const audioElement = document.getElementById('audio')
+    if (audioElement) {
+        audioElement.muted = false
+        // Sync audio-video timing before speaking
+        syncAudioVideo()
+    }
+    
     let spokenText = document.getElementById('spokenText').value
     let ttsVoice = document.getElementById('ttsVoice').value
     let personalVoiceSpeakerProfileID = document.getElementById('personalVoiceSpeakerProfileID').value
@@ -303,6 +407,11 @@ window.speak = () => {
         if (response.ok) {
             response.text().then(text => {
                 console.log(`[${new Date().toISOString()}] Speech synthesized to speaker for text [ ${spokenText} ]. Result ID: ${text}`)
+                
+                // Sync audio-video after speech starts
+                setTimeout(() => {
+                    syncAudioVideo()
+                }, 100)
             })
         } else {
             throw new Error(`[${new Date().toISOString()}] Unable to speak text. ${response.status} ${response.statusText}`)

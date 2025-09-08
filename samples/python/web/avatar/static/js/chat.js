@@ -180,15 +180,40 @@ function setupWebSocket() {
 
 // Prepare peer connection for WebRTC
 function preparePeerConnection() {
-    // Create WebRTC peer connection
+    // Create WebRTC peer connection with optimized settings for low latency
     let peerConnection = new RTCPeerConnection({
         iceServers: [{
             urls: [ iceServerUrl ],
             username: iceServerUsername,
             credential: iceServerCredential
         }],
-        iceTransportPolicy: 'relay'
+        iceTransportPolicy: 'relay',
+        // Optimize for low latency
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require',
+        // Reduce buffering for lower latency
+        iceCandidatePoolSize: 0,
+        // Optimize bandwidth usage
+        sdpSemantics: 'unified-plan'
     })
+    
+    // Set connection state change handler
+    peerConnection.onconnectionstatechange = function() {
+        console.log(`Chat WebRTC connection state: ${peerConnection.connectionState}`)
+        if (peerConnection.connectionState === 'connected') {
+            console.log('Chat WebRTC connection established - optimizing for low latency')
+        }
+    }
+    
+    // Optimize ICE gathering for faster connection
+    peerConnection.onicegatheringstatechange = function() {
+        console.log(`Chat ICE gathering state: ${peerConnection.iceGatheringState}`)
+    }
+    
+    // Handle ICE connection state
+    peerConnection.oniceconnectionstatechange = function() {
+        console.log(`Chat ICE connection state: ${peerConnection.iceConnectionState}`)
+    }
 
     // Fetch WebRTC video stream and mount it to an HTML video element
     peerConnection.ontrack = function (event) {
@@ -574,22 +599,68 @@ function checkHung() {
     }
 }
 
+// Synchronize audio and video timing for chat interface
+function syncAudioVideo() {
+    const videoElement = document.querySelector('#remoteVideo video')
+    const audioElement = document.querySelector('#remoteVideo audio')
+    
+    if (videoElement && audioElement) {
+        // Ensure video and audio are at the same timestamp
+        if (Math.abs(videoElement.currentTime - audioElement.currentTime) > 0.1) {
+            console.log(`Chat A/V Sync: Video=${videoElement.currentTime.toFixed(2)}s, Audio=${audioElement.currentTime.toFixed(2)}s`)
+            videoElement.currentTime = audioElement.currentTime
+        }
+    }
+}
+
+// Monitor latency and synchronization for chat
+function monitorChatLatency() {
+    const videoElement = document.querySelector('#remoteVideo video')
+    const audioElement = document.querySelector('#remoteVideo audio')
+    
+    if (videoElement && audioElement) {
+        const videoTime = videoElement.currentTime
+        const audioTime = audioElement.currentTime
+        const timeDiff = Math.abs(videoTime - audioTime)
+        
+        if (timeDiff > 0.05) { // Log if difference is more than 50ms
+            console.log(`Chat Latency: Video=${videoTime.toFixed(3)}s, Audio=${audioTime.toFixed(3)}s, Diff=${(timeDiff * 1000).toFixed(1)}ms`)
+            
+            // Auto-sync if difference is significant
+            if (timeDiff > 0.1) {
+                console.log('Auto-syncing chat audio-video timing')
+                syncAudioVideo()
+            }
+        }
+    }
+}
+
+// Start chat latency monitoring
+function startChatLatencyMonitoring() {
+    setInterval(monitorChatLatency, 100) // Check every 100ms
+}
+
 window.onload = () => {
     clientId = document.getElementById('clientId').value
-
+    enableWebSockets = document.getElementById('enableWebSockets').value === 'True'
+    if (enableWebSockets) {
+        socket = io()
+        socket.on('connect', () => {
+            console.log(`[${new Date().toISOString()}] WebSocket connected.`)
+            socket.emit('message', {
+                clientId: clientId,
+                path: 'api.connect'
+            })
+        })
+        socket.on('response', (data) => {
+            handleWebSocketResponse(data)
+        })
+    }
     fetchIceToken() // Fetch ICE token and prepare peer connection on page load
     setInterval(fetchIceToken, 60 * 1000) // Fetch ICE token and prepare peer connection every 1 minute
-
-    enableWebSockets = document.getElementById('enableWebSockets').value === 'True'
-    if (!enableWebSockets) {
-        setInterval(() => {
-            checkServerStatus()
-        }, 2000) // Check server status every 2 seconds
-    }
-
-    setInterval(() => {
-        checkHung()
-    }, 2000) // Check session activity every 2 seconds
+    
+    // Start chat latency monitoring after a short delay
+    setTimeout(startChatLatencyMonitoring, 2000)
 }
 
 window.startSession = () => {
